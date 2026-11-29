@@ -11,7 +11,7 @@ describe("shared/utils/dailyReport", () => {
     ).toBe("");
   });
 
-  it("должен формировать отчет в формате дневника за день", () => {
+  it.each(["Пульс ровный", "Пульс ровный.  "])("формирует отчёт для %j", (commentText) => {
     const day: DailyReportDayData = {
       planEntries: [
         {
@@ -24,7 +24,7 @@ describe("shared/utils/dailyReport", () => {
           planEntryId: 1,
           startTime: "07:15",
           resultText: "10 км за 48:00",
-          commentText: "Пульс ровный",
+          commentText,
           hasLongBottom: true,
           overallScore: 8,
           functionalScore: 7,
@@ -167,6 +167,7 @@ describe("shared/utils/dailyReport", () => {
     { commentText: null, hasLongBottom: true },
     { commentText: "  ", hasLongBottom: true },
     { commentText: "Легко", hasLongBottom: true },
+    { commentText: "Легко.", hasLongBottom: true },
     { commentText: null, hasLongBottom: false },
     { commentText: "Легко", hasLongBottom: false },
   ])("выводит отметку только у выбранной тренировки: %j", ({ commentText, hasLongBottom }) => {

@@ -141,34 +141,32 @@ export const buildDailyReportText = (params: { date: string; day: DailyReportDay
     const report = reportByPlan.get(entry.id);
     const taskText = entry.taskText?.trim() ? stripHtml(entry.taskText) : "-";
     const resultText = report?.resultText?.trim() ? report.resultText : "-";
-    const commentParts: string[] = [];
-    if (report?.commentText?.trim()) {
-      commentParts.push(report.commentText.trim());
-    }
+    const workoutComment = report?.commentText?.trim();
+    const details: string[] = [];
     const temperatureText = formatTemperatureValue(report?.temperatureC);
     if (temperatureText) {
-      commentParts.push(temperatureText);
+      details.push(temperatureText);
     }
     const weatherText = report?.weather ? (weatherLabels[report.weather] ?? report.weather) : "";
     if (weatherText) {
-      commentParts.push(weatherText);
+      details.push(weatherText);
     }
     if (report?.hasWind) {
-      commentParts.push("Ветер");
+      details.push("Ветер");
     }
     const surfaceText = report?.surface ? (surfaceLabels[report.surface] ?? report.surface) : "";
     if (surfaceText) {
-      commentParts.push(surfaceText);
+      details.push(surfaceText);
     }
     const shoeText =
       report?.shoes && report.shoes.length > 0 ? report.shoes.map(formatShoeLabel).join(", ") : "";
     if (shoeText) {
-      commentParts.push(shoeText);
+      details.push(shoeText);
     }
+    const separator = workoutComment?.endsWith(".") ? " " : ". ";
+    const commentLine = [workoutComment, details.join(". ")].filter(Boolean).join(separator);
     const commentText =
-      [commentParts.join(". "), report?.hasLongBottom ? "Длинный низ" : null]
-        .filter(Boolean)
-        .join("\n") || "-";
+      [commentLine, report?.hasLongBottom ? "Длинный низ" : null].filter(Boolean).join("\n") || "-";
     const scoreText = formatWorkoutScore(report);
 
     pushWithSpacer(taskText);
