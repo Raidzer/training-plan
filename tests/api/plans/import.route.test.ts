@@ -107,6 +107,27 @@ describe("POST /api/plans/import", () => {
     expect(createPlanImportMock).not.toHaveBeenCalled();
   });
 
+  it("отклоняет превышение числа объединений до загрузки книги и записи", async () => {
+    const workbook = new ExcelJS.Workbook();
+    const sheet = workbook.addWorksheet("План");
+    sheet.addRow(["Дата", "Задание"]);
+    for (let row = 2; row <= 2_002; row += 1) {
+      sheet.mergeCells(`C${row}:D${row}`);
+    }
+    const buffer = await writeWorkbookBuffer(workbook);
+    const load = vi
+      .spyOn(Object.getPrototypeOf(workbook.xlsx), "load")
+      .mockResolvedValue(undefined);
+    try {
+      const response = await POST(createImportRequest(buffer));
+      expect(response.status).toBe(413);
+      expect(load).not.toHaveBeenCalled();
+      expect(createPlanImportMock).not.toHaveBeenCalled();
+    } finally {
+      load.mockRestore();
+    }
+  });
+
   it("ограничивает число строк листа до разбора всех записей", async () => {
     const workbook = new ExcelJS.Workbook();
     const sheet = workbook.addWorksheet("Plan");

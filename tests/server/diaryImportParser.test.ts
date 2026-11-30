@@ -1,6 +1,7 @@
 import ExcelJS from "exceljs";
 import { describe, expect, it } from "vitest";
 import { parseDiaryWorkbook } from "@/server/diaryImportParser";
+import { buildDateRange, formatDateWithDay } from "@/shared/utils/diaryUtils";
 
 async function writeWorkbookBuffer(workbook: ExcelJS.Workbook): Promise<ArrayBuffer> {
   const buffer = await workbook.xlsx.writeBuffer();
@@ -26,6 +27,97 @@ function addDiaryHeader(sheet: ExcelJS.Worksheet) {
 }
 
 describe("parseDiaryWorkbook", () => {
+  it("принимает экспорт за десять лет с двумя тренировками на строку и недельными итогами", async () => {
+    const workbook = new ExcelJS.Workbook();
+    const personSheet = workbook.addWorksheet("Человек");
+    personSheet.addRow(["Имя", "Дата рождения"]);
+    personSheet.mergeCells("A3:G3");
+
+    const sheet = workbook.addWorksheet("Дневник");
+    sheet.columns = [
+      { header: "Дата, время", width: 22 },
+      { header: "Задание", width: 101.125 },
+      { header: "Результат", width: 30 },
+      { header: "Комментарий", width: 30 },
+      { header: "Оценка", width: 14 },
+      ...Array.from({ length: 4 }, () => ({ width: 1, hidden: true })),
+      { header: "Сон", width: 10 },
+      { header: "Вес", width: 14 },
+      { header: "Восстановление", width: 20 },
+      { header: "Объём", width: 12 },
+    ];
+
+    const task = "1) Лёгкий бег\n2) Темповый бег";
+    const resultText = "1) 6 км за 36:00\n2) 10 км за 50:00";
+    for (const date of buildDateRange("2016-01-01", "2025-12-31")) {
+      const row = sheet.addRow([
+        formatDateWithDay(date + "T12:00:00") + "\n07:30, 18:45",
+        {
+          richText: [
+            { text: "1) Лёгкий бег", font: { bold: true } },
+            { text: "\n2) Темповый бег" },
+          ],
+        },
+        resultText,
+        "1) Спокойно\n2) Ровный темп",
+        "1) 8-8-8\n2) 9-8-8",
+        "",
+        "",
+        "",
+        "",
+        "07:30",
+        "70,1 / 69,8",
+        "МФР",
+        "16.00",
+      ]);
+      row.eachCell({ includeEmpty: true }, (cell) => {
+        cell.border = { bottom: { style: "thin" } };
+      });
+      if (new Date(date).getUTCDay() === 0) {
+        const summary = sheet.addRow([...Array<string>(12).fill(""), "112.00 км"]);
+        summary.getCell(13).fill = {
+          type: "pattern",
+          pattern: "solid",
+          fgColor: { argb: "FF0070C0" },
+        };
+      }
+    }
+    expect(sheet.rowCount).toBe(4_176);
+
+    const result = await parseDiaryWorkbook(await writeWorkbookBuffer(workbook));
+
+    expect(result.sheetName).toBe("Дневник");
+    expect(result.errors).toEqual([]);
+    expect(result.rows).toHaveLength(3_653);
+    expect(result.rows[0]).toMatchObject({
+      date: "2016-01-01",
+      sessionOrder: 1,
+      taskText: task,
+      resultText,
+      distanceKm: 16,
+    });
+    expect(result.rows.at(-1)).toMatchObject({ date: "2025-12-31", sessionOrder: 1 });
+  });
+
+  it("сохраняет дату и порядок тренировок в строках с объединённой датой", async () => {
+    const workbook = new ExcelJS.Workbook();
+    const sheet = workbook.addWorksheet("Дневник");
+    addDiaryHeader(sheet);
+    sheet.addRow(["02.02.2026", "Лёгкий бег"]);
+    sheet.addRow(["", "Темповый бег"]);
+    sheet.mergeCells("A2:A3");
+
+    const result = await parseDiaryWorkbook(await writeWorkbookBuffer(workbook));
+
+    expect(result.errors).toEqual([]);
+    expect(
+      result.rows.map(({ date, sessionOrder, taskText }) => ({ date, sessionOrder, taskText }))
+    ).toEqual([
+      { date: "2026-02-02", sessionOrder: 1, taskText: "Лёгкий бег" },
+      { date: "2026-02-02", sessionOrder: 2, taskText: "Темповый бег" },
+    ]);
+  });
+
   it("отклоняет лист с более чем 10 000 строк до разбора записей", async () => {
     const workbook = new ExcelJS.Workbook();
     const sheet = workbook.addWorksheet("Дневник");

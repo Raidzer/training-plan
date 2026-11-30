@@ -1,3 +1,4 @@
+import { PgDialect } from "drizzle-orm/pg-core";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const { dbSelectMock, dbUpdateMock, dbDeleteMock, dbTransactionMock } = vi.hoisted(() => {
@@ -69,7 +70,7 @@ describe("server/auth", () => {
     expect(result).toBeNull();
   });
 
-  it.each([true, false])("обновляет пароль только после удаления токена: %s", async (available) => {
+  it.each([true, false])("отзывает ссылки только после погашения токена: %s", async (available) => {
     const whereMock = vi.fn().mockResolvedValue(undefined);
     const setMock = vi.fn(() => {
       return {
@@ -81,21 +82,37 @@ describe("server/auth", () => {
     });
     const forUpdate = vi.fn().mockResolvedValue([{ id: 10 }]);
     const returning = vi.fn().mockResolvedValue(available ? [{ id: 7 }] : []);
+    const deleteWhere = vi
+      .fn<(...args: Parameters<PgDialect["sqlToQuery"]>) => unknown>()
+      .mockReturnValueOnce({ returning })
+      .mockResolvedValueOnce(undefined);
     dbTransactionMock.mockImplementation(async (callback) =>
       callback({
         select: () => ({ from: () => ({ where: () => ({ for: forUpdate }) }) }),
-        delete: () => ({ where: () => ({ returning }) }),
+        delete: () => ({ where: deleteWhere }),
         update: dbUpdateMock,
       })
     );
 
     await expect(resetUserPassword(10, "user@example.com", 7, "hash-123")).resolves.toBe(available);
     expect(forUpdate).toHaveBeenCalledWith("update");
+    expect(deleteWhere).toHaveBeenCalledTimes(available ? 2 : 1);
+    const dialect = new PgDialect();
+    expect(dialect.sqlToQuery(deleteWhere.mock.calls[0][0])).toMatchObject({
+      sql:
+        '("verification_tokens"."id" = $1 and "verification_tokens"."identifier" = $2 and ' +
+        '"verification_tokens"."type" = $3 and "verification_tokens"."expires" > $4)',
+      params: [7, "user@example.com", "reset-password", expect.any(String)],
+    });
     if (!available) {
       expect(dbUpdateMock).not.toHaveBeenCalled();
       return;
     }
 
+    expect(dialect.sqlToQuery(deleteWhere.mock.calls[1][0])).toMatchObject({
+      sql: '("verification_tokens"."identifier" = $1 and "verification_tokens"."type" = $2)',
+      params: ["user@example.com", "reset-password"],
+    });
     expect(dbUpdateMock).toHaveBeenCalledTimes(1);
     expect(setMock).toHaveBeenCalledWith({
       passwordHash: "hash-123",
