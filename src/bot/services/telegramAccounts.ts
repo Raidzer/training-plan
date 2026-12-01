@@ -1,4 +1,4 @@
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { db } from "@/server/db/client";
 import { telegramAccounts, telegramSubscriptions, users } from "@/server/db/schema";
 
@@ -6,7 +6,8 @@ export const getLinkedAccount = async (chatId: number) => {
   const [account] = await db
     .select({ userId: telegramAccounts.userId })
     .from(telegramAccounts)
-    .where(eq(telegramAccounts.chatId, chatId));
+    .innerJoin(users, eq(telegramAccounts.userId, users.id))
+    .where(and(eq(telegramAccounts.chatId, chatId), eq(users.isActive, true)));
   return account ?? null;
 };
 
@@ -25,7 +26,7 @@ export const getLinkedAccountDetails = async (chatId: number) => {
     .from(telegramAccounts)
     .innerJoin(users, eq(telegramAccounts.userId, users.id))
     .leftJoin(telegramSubscriptions, eq(telegramSubscriptions.userId, telegramAccounts.userId))
-    .where(eq(telegramAccounts.chatId, chatId));
+    .where(and(eq(telegramAccounts.chatId, chatId), eq(users.isActive, true)));
 
   if (!account) {
     return null;

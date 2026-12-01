@@ -2,6 +2,7 @@ import type { Bot } from "grammy";
 import { getPlanEntriesByDate } from "@/server/planEntries";
 import { sendPlanPresentation } from "@/bot/messages/planWidget";
 import { normalizeDateValue, getZonedDateTime } from "@/bot/utils/dateTime";
+import { ensureLinked } from "@/bot/services/telegramAccounts";
 import {
   getEnabledSubscriptions,
   markSubscriptionSent,
@@ -51,6 +52,11 @@ const dispatchDueSubscriptions = async (bot: Bot) => {
         date: zoned.date,
       });
       try {
+        const linkedUserId = await ensureLinked(subscription.chatId);
+        if (linkedUserId !== subscription.userId) {
+          continue;
+        }
+
         const rawApi = bot.api.raw as unknown as
           | {
               sendWidget: (payload: {

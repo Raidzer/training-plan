@@ -59,5 +59,5 @@ export type AliceSessionData = {
 
 export type AliceReplayEntry = {
   expiresAt: number;
-  response: Promise<AliceResponse>;
+  response: Promise<{ body: AliceResponse; userId: number | null }>;
 };

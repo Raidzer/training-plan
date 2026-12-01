@@ -1,6 +1,11 @@
 import { and, asc, eq, gt, isNull } from "drizzle-orm";
 import { db } from "@/server/db/client";
-import { telegramAccounts, telegramLinkCodes, telegramSubscriptions } from "@/server/db/schema";
+import {
+  telegramAccounts,
+  telegramLinkCodes,
+  telegramSubscriptions,
+  users,
+} from "@/server/db/schema";
 import { hashTelegramLinkCode } from "@/server/telegramLink";
 
 export type LinkAccountResult =
@@ -28,11 +33,13 @@ export const linkAccount = async (params: {
         consumedAt: telegramLinkCodes.consumedAt,
       })
       .from(telegramLinkCodes)
+      .innerJoin(users, eq(telegramLinkCodes.userId, users.id))
       .where(
         and(
           eq(telegramLinkCodes.codeHash, codeHash),
           isNull(telegramLinkCodes.consumedAt),
-          gt(telegramLinkCodes.expiresAt, now)
+          gt(telegramLinkCodes.expiresAt, now),
+          eq(users.isActive, true)
         )
       )
       .orderBy(asc(telegramLinkCodes.id))

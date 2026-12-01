@@ -9,11 +9,13 @@ import type { AliceReplayEntry, AliceRequest, AliceResponse, AliceSessionData } 
 
 const ALICE_WEBHOOK_SECRET_HEADER = "x-alice-webhook-secret";
 const ALICE_REPLAY_TTL_MS = 5 * 60 * 1000;
+const ALICE_UNLINKED_TEXT =
+  "Я вас пока не знаю. Получите код привязки в Telegram боте и скажите мне: 'Связать аккаунт [код]'.";
 
-if (!(globalThis as any).aliceReplayCache) {
-  (globalThis as any).aliceReplayCache = new Map<string, AliceReplayEntry>();
-}
-const replayCache = (globalThis as any).aliceReplayCache as Map<string, AliceReplayEntry>;
+const aliceGlobals = globalThis as typeof globalThis & {
+  aliceAccountReplayCache?: Map<string, AliceReplayEntry>;
+};
+const replayCache = (aliceGlobals.aliceAccountReplayCache ??= new Map());
 
 if (!(globalThis as any).sessionStore) {
   (globalThis as any).sessionStore = new Map<string, AliceSessionData>();
@@ -90,7 +92,7 @@ const formatSleepHours = (sleepHours: number) => {
   return `${String(hours).padStart(2, "0")}:${String(minutes).padStart(2, "0")}`;
 };
 
-async function buildAliceResponse(body: AliceRequest): Promise<AliceResponse> {
+async function buildAliceResponse(body: AliceRequest): AliceReplayEntry["response"] {
   const command = body.request.command;
   const originalUtterance = body.request.original_utterance;
   const aliceUserId = body.session.user?.user_id;
@@ -99,16 +101,22 @@ async function buildAliceResponse(body: AliceRequest): Promise<AliceResponse> {
   if (originalUtterance === "ping") {
     sessionStore.delete(sessionId);
     return {
-      version: body.version,
-      session: { session_id: body.session.session_id, message_id: body.session.message_id },
-      response: { text: "pong", end_session: true },
+      body: {
+        version: body.version,
+        session: { session_id: body.session.session_id, message_id: body.session.message_id },
+        response: { text: "pong", end_session: true },
+      },
+      userId: null,
     };
   }
 
   if (!aliceUserId) {
     return {
-      version: body.version,
-      response: { text: "Не удалось определить пользователя Алисы.", end_session: true },
+      body: {
+        version: body.version,
+        response: { text: "Не удалось определить пользователя Алисы.", end_session: true },
+      },
+      userId: null,
     };
   }
 
@@ -132,7 +140,7 @@ async function buildAliceResponse(body: AliceRequest): Promise<AliceResponse> {
       (userData
         ? "Вы уже привязали аккаунт и можете диктовать вес и сон."
         : "Сначала нужно связать аккаунт с Telegram-ботом. Скажите 'Связать аккаунт' и назовите код из бота.");
-    return response;
+    return { body: response, userId: userData?.userId ?? null };
   }
 
   const codeMatch = command.match(/\d{6}/);
@@ -142,25 +150,26 @@ async function buildAliceResponse(body: AliceRequest): Promise<AliceResponse> {
     codeMatch
   ) {
     if (codeMatch) {
-      const success = await linkAliceAccount(aliceUserId, codeMatch[0]);
-      response.response.text = success
-        ? "Аккаунт успешно привязан! Теперь вы можете диктовать мне свой вес и сон."
-        : "Неверный код или срок его действия истек. Попробуйте получить новый код у бота.";
+      const linkedUserId = await linkAliceAccount(aliceUserId, codeMatch[0]);
+      response.response.text =
+        linkedUserId !== null
+          ? "Аккаунт успешно привязан! Теперь вы можете диктовать мне свой вес и сон."
+          : "Неверный код или срок его действия истек. Попробуйте получить новый код у бота.";
       response.response.end_session = true;
-      return response;
+      return { body: response, userId: linkedUserId };
     }
     response.response.text =
       "Чтобы связать аккаунт, скажите 'Связать' и назовите 6-значный код из Telegram бота.";
-    return response;
+    return { body: response, userId: null };
   }
 
   if (!userData) {
-    response.response.text =
-      "Я вас пока не знаю. Получите код привязки в Telegram боте и скажите мне: 'Связать аккаунт [код]'.";
-    return response;
+    response.response.text = ALICE_UNLINKED_TEXT;
+    return { body: response, userId: null };
   }
 
   const { userId, timezone } = userData;
+  const result = { body: response, userId };
   const normalizedCommand = command.toLowerCase();
   if (expectedEntry === "sleep") {
     const sleepData = parseSleepCommand(command, { allowNumericOnly: true });
@@ -168,7 +177,7 @@ async function buildAliceResponse(body: AliceRequest): Promise<AliceResponse> {
       response.response.text = "Не поняла сон. Скажите, например: '7 и 30' или '8 часов'.";
       response.session_state = { ...response.session_state, expected_entry: "sleep" };
       sessionStore.set(sessionId, { expectedEntry: "sleep" });
-      return response;
+      return result;
     }
     await upsertRecoveryEntry({
       userId,
@@ -178,7 +187,7 @@ async function buildAliceResponse(body: AliceRequest): Promise<AliceResponse> {
     response.response.text = `Записала сегодняшний сон: ${formatSleepHours(sleepData.sleepHours)}.`;
     response.response.end_session = true;
     sessionStore.delete(sessionId);
-    return response;
+    return result;
   }
 
   const sleepData = parseSleepCommand(command);
@@ -191,7 +200,7 @@ async function buildAliceResponse(body: AliceRequest): Promise<AliceResponse> {
     response.response.text = `Записала сегодняшний сон: ${formatSleepHours(sleepData.sleepHours)}.`;
     response.response.end_session = true;
     sessionStore.delete(sessionId);
-    return response;
+    return result;
   }
 
   const weightData = parseWeightCommand(command);
@@ -211,7 +220,7 @@ async function buildAliceResponse(body: AliceRequest): Promise<AliceResponse> {
     response.response.text = `Записала ${periodLabel} вес: ${weightData.weight} кг.`;
     response.response.end_session = true;
     sessionStore.delete(sessionId);
-    return response;
+    return result;
   }
 
   if (
@@ -239,11 +248,11 @@ async function buildAliceResponse(body: AliceRequest): Promise<AliceResponse> {
     } else {
       response.response.text = "Привет! Диктуйте утренний или вечерний вес.";
     }
-    return response;
+    return result;
   }
 
   response.response.text = "Не поняла команду. Скажите, например: 'Вес утро 75 и 5'";
-  return response;
+  return result;
 }
 
 export async function handleAliceWebhook(req: NextRequest) {
@@ -261,10 +270,11 @@ export async function handleAliceWebhook(req: NextRequest) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
 
+    const aliceUserId = body.session.user?.user_id;
     const replayKey = JSON.stringify([
       body.session.skill_id,
       body.session.session_id,
-      body.session.user?.user_id,
+      aliceUserId,
       body.session.message_id,
     ]);
     const now = Date.now();
@@ -272,12 +282,24 @@ export async function handleAliceWebhook(req: NextRequest) {
       if (entry.expiresAt <= now) replayCache.delete(key);
     }
     const replayEntry = replayCache.get(replayKey);
-    if (replayEntry) return NextResponse.json(await replayEntry.response);
+    if (replayEntry) {
+      const cachedResponse = await replayEntry.response;
+      if (cachedResponse.userId !== null) {
+        const activeUser = aliceUserId ? await getUserIdByAliceId(aliceUserId) : null;
+        if (cachedResponse.userId !== activeUser?.userId) {
+          return NextResponse.json({
+            version: body.version,
+            response: { text: ALICE_UNLINKED_TEXT, end_session: true },
+          });
+        }
+      }
+      return NextResponse.json(cachedResponse.body);
+    }
 
     const responsePromise = buildAliceResponse(body);
     replayCache.set(replayKey, { expiresAt: now + ALICE_REPLAY_TTL_MS, response: responsePromise });
     try {
-      return NextResponse.json(await responsePromise);
+      return NextResponse.json((await responsePromise).body);
     } catch (error) {
       replayCache.delete(replayKey);
       throw error;
