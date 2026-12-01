@@ -143,12 +143,12 @@ describe("POST /api/alice/webhook", () => {
     vi.stubEnv("ALICE_SKILL_ID", "skill");
     const store = (globalThis as { sessionStore?: Map<string, unknown> }).sessionStore;
     store?.clear();
-    const replayCache = (globalThis as { aliceReplayCache?: Map<string, unknown> })
-      .aliceReplayCache;
+    const replayCache = (globalThis as { aliceAccountReplayCache?: Map<string, unknown> })
+      .aliceAccountReplayCache;
     replayCache?.clear();
 
     getUserIdByAliceIdMock.mockResolvedValue(null);
-    linkAliceAccountMock.mockResolvedValue(false);
+    linkAliceAccountMock.mockResolvedValue(null);
     getRecoveryEntryByDateMock.mockResolvedValue(null);
     parseSleepCommandMock.mockReturnValue(null);
     parseWeightCommandMock.mockReturnValue(null);
@@ -237,6 +237,31 @@ describe("POST /api/alice/webhook", () => {
     expect(upsertWeightEntryMock).toHaveBeenCalledTimes(1);
   });
 
+  it.each([null, { userId: 10, timezone: "Europe/Moscow" }])(
+    "не должен возвращать сохранённые данные при смене доступной связки на %j",
+    async (currentAccount) => {
+      getUserIdByAliceIdMock
+        .mockResolvedValueOnce({ userId: 9, timezone: "Europe/Moscow" })
+        .mockResolvedValue(currentAccount);
+      parseWeightCommandMock.mockReturnValue({ weight: 75.5, period: "morning" });
+      const body = createAliceRequestBody({ command: "вес утро 75.5", messageId: 7 });
+
+      await POST(createJsonRequest({ url: "http://localhost/api/alice/webhook", body }) as any);
+      const replayResponse = await POST(
+        createJsonRequest({
+          url: "http://localhost/api/alice/webhook",
+          body: createAliceRequestBody({ command: "код 123456", messageId: 7 }),
+        }) as any
+      );
+
+      expect(
+        (await readJsonResponse<{ response: { text: string } }>(replayResponse)).response.text
+      ).toContain("Я вас пока не знаю");
+      expect(upsertWeightEntryMock).toHaveBeenCalledTimes(1);
+      expect(linkAliceAccountMock).not.toHaveBeenCalled();
+    }
+  );
+
   it("должен отклонять невалидный JSON-контракт", async () => {
     const response = await POST(
       createJsonRequest({ url: "http://localhost/api/alice/webhook", body: null }) as any
@@ -298,7 +323,7 @@ describe("POST /api/alice/webhook", () => {
   });
 
   it("должен связывать аккаунт, когда передан код", async () => {
-    linkAliceAccountMock.mockResolvedValue(true);
+    linkAliceAccountMock.mockResolvedValue(9);
     const request = createJsonRequest({
       url: "http://localhost/api/alice/webhook",
       body: createAliceRequestBody({ command: "код 123456" }),
@@ -317,7 +342,7 @@ describe("POST /api/alice/webhook", () => {
   });
 
   it("должен возвращать текст ошибки, когда link-код невалидный", async () => {
-    linkAliceAccountMock.mockResolvedValue(false);
+    linkAliceAccountMock.mockResolvedValue(null);
     const request = createJsonRequest({
       url: "http://localhost/api/alice/webhook",
       body: createAliceRequestBody({ command: "связать 123456" }),

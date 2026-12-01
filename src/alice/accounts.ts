@@ -17,13 +17,24 @@ export async function createLinkCode(userId: number): Promise<string> {
   return code;
 }
 
-export async function linkAliceAccount(aliceUserId: string, code: string): Promise<boolean> {
-  const validLink = await db.query.aliceLinkCodes.findFirst({
-    where: and(eq(aliceLinkCodes.code, code), gt(aliceLinkCodes.expiresAt, new Date())),
-  });
+export async function linkAliceAccount(aliceUserId: string, code: string): Promise<number | null> {
+  const [validLink] = await db
+    .select({
+      userId: aliceLinkCodes.userId,
+    })
+    .from(aliceLinkCodes)
+    .innerJoin(users, eq(aliceLinkCodes.userId, users.id))
+    .where(
+      and(
+        eq(aliceLinkCodes.code, code),
+        gt(aliceLinkCodes.expiresAt, new Date()),
+        eq(users.isActive, true)
+      )
+    )
+    .limit(1);
 
   if (!validLink) {
-    return false;
+    return null;
   }
 
   await db
@@ -39,7 +50,7 @@ export async function linkAliceAccount(aliceUserId: string, code: string): Promi
 
   await db.delete(aliceLinkCodes).where(eq(aliceLinkCodes.code, code));
 
-  return true;
+  return validLink.userId;
 }
 
 export async function getUserIdByAliceId(aliceUserId: string): Promise<AliceLinkedUser | null> {
@@ -50,7 +61,7 @@ export async function getUserIdByAliceId(aliceUserId: string): Promise<AliceLink
     })
     .from(aliceAccounts)
     .innerJoin(users, eq(aliceAccounts.userId, users.id))
-    .where(eq(aliceAccounts.aliceUserId, aliceUserId))
+    .where(and(eq(aliceAccounts.aliceUserId, aliceUserId), eq(users.isActive, true)))
     .limit(1);
 
   return result[0] ?? null;

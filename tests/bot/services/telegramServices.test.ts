@@ -1,3 +1,4 @@
+import { PgDialect } from "drizzle-orm/pg-core";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const telegramServiceMocks = vi.hoisted(() => ({
@@ -92,9 +93,13 @@ describe("bot/services telegram", () => {
   });
 
   it("должен получать связанный аккаунт или null", async () => {
-    mockSelectWhere([{ userId: 20 }]);
+    const { whereMock } = mockSelectWhere([{ userId: 20 }]);
 
     await expect(getLinkedAccount(10)).resolves.toEqual({ userId: 20 });
+    expect(new PgDialect().sqlToQuery(whereMock.mock.calls[0][0])).toMatchObject({
+      sql: '("telegram_accounts"."chat_id" = $1 and "users"."is_active" = $2)',
+      params: [10, true],
+    });
 
     mockSelectWhere([]);
 
@@ -112,12 +117,16 @@ describe("bot/services telegram", () => {
   });
 
   it("должен получать детали связанного Telegram аккаунта", async () => {
-    mockSelectWhere([{ userId: 20, role: "admin", subscribed: null }]);
+    const { whereMock } = mockSelectWhere([{ userId: 20, role: "admin", subscribed: null }]);
 
     await expect(getLinkedAccountDetails(10)).resolves.toEqual({
       userId: 20,
       role: "admin",
       subscribed: false,
+    });
+    expect(new PgDialect().sqlToQuery(whereMock.mock.calls[0][0])).toMatchObject({
+      sql: '("telegram_accounts"."chat_id" = $1 and "users"."is_active" = $2)',
+      params: [10, true],
     });
 
     mockSelectWhere([]);
@@ -239,9 +248,13 @@ describe("bot/services telegram", () => {
 
   it("должен получать включенные подписки и отмечать отправку", async () => {
     const rows = [{ id: 1, userId: 20, chatId: 10 }];
-    mockSelectWhere(rows);
+    const { whereMock } = mockSelectWhere(rows);
 
     await expect(getEnabledSubscriptions()).resolves.toEqual(rows);
+    expect(new PgDialect().sqlToQuery(whereMock.mock.calls[0][0])).toMatchObject({
+      sql: '("telegram_subscriptions"."enabled" = $1 and "users"."is_active" = $2)',
+      params: [true, true],
+    });
 
     const update = mockUpdateWhere();
 

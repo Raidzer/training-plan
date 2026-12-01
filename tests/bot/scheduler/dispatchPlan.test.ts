@@ -4,6 +4,11 @@ const dispatchMocks = vi.hoisted(() => ({
   getEnabledSubscriptionsMock: vi.fn(),
   markSubscriptionSentMock: vi.fn(),
   getPlanEntriesByDateMock: vi.fn(),
+  ensureLinkedMock: vi.fn(),
+}));
+
+vi.mock("@/bot/services/telegramAccounts", () => ({
+  ensureLinked: dispatchMocks.ensureLinkedMock,
 }));
 
 vi.mock("@/bot/services/telegramSubscriptions", () => ({
@@ -32,6 +37,7 @@ describe("startDispatchScheduler", () => {
     vi.setSystemTime(new Date("2026-05-11T07:30:00.000Z"));
     dispatchMocks.getEnabledSubscriptionsMock.mockResolvedValue([]);
     dispatchMocks.getPlanEntriesByDateMock.mockResolvedValue([]);
+    dispatchMocks.ensureLinkedMock.mockResolvedValue(null);
   });
 
   afterEach(() => {
@@ -51,6 +57,7 @@ describe("startDispatchScheduler", () => {
 
   it("должен отправлять план только подходящим подпискам", async () => {
     const bot = createBot();
+    dispatchMocks.ensureLinkedMock.mockResolvedValue(40);
     dispatchMocks.getEnabledSubscriptionsMock.mockResolvedValue([
       {
         id: 1,
@@ -112,6 +119,7 @@ describe("startDispatchScheduler", () => {
     const bot = createBot();
     const consoleErrorMock = vi.spyOn(console, "error").mockImplementation(() => {});
 
+    dispatchMocks.ensureLinkedMock.mockResolvedValue(20);
     bot.api.sendMessage.mockRejectedValueOnce(new Error("send-failed"));
     dispatchMocks.getEnabledSubscriptionsMock.mockResolvedValue([
       {
@@ -142,6 +150,26 @@ describe("startDispatchScheduler", () => {
     expect(consoleErrorMock).toHaveBeenCalledTimes(2);
 
     consoleErrorMock.mockRestore();
+    clearInterval(interval);
+  });
+
+  it("пропускает получателя, деактивированного после выборки подписок", async () => {
+    const bot = createBot();
+    dispatchMocks.getEnabledSubscriptionsMock.mockResolvedValue([
+      {
+        id: 1,
+        userId: 10,
+        chatId: 100,
+        timezone: "Etc/UTC",
+        sendTime: "07:30",
+        lastSentOn: null,
+      },
+    ]);
+    const interval = startDispatchScheduler(bot as any);
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(bot.api.sendMessage).not.toHaveBeenCalled();
+    expect(dispatchMocks.markSubscriptionSentMock).not.toHaveBeenCalled();
     clearInterval(interval);
   });
 });

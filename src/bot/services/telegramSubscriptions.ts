@@ -1,4 +1,4 @@
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { db } from "@/server/db/client";
 import { telegramSubscriptions, users } from "@/server/db/schema";
 
@@ -12,7 +12,7 @@ export const getSubscription = async (userId: number) => {
     })
     .from(telegramSubscriptions)
     .innerJoin(users, eq(telegramSubscriptions.userId, users.id))
-    .where(eq(telegramSubscriptions.userId, userId));
+    .where(and(eq(telegramSubscriptions.userId, userId), eq(users.isActive, true)));
   return subscription ?? null;
 };
 
@@ -71,7 +71,7 @@ export const getEnabledSubscriptions = async () => {
     })
     .from(telegramSubscriptions)
     .innerJoin(users, eq(telegramSubscriptions.userId, users.id))
-    .where(eq(telegramSubscriptions.enabled, true));
+    .where(and(eq(telegramSubscriptions.enabled, true), eq(users.isActive, true)));
 };
 
 export const markSubscriptionSent = async (params: { id: number; sentOn: string }) => {

@@ -1,3 +1,4 @@
+import { PgDialect } from "drizzle-orm/pg-core";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const linkingMocks = vi.hoisted(() => ({
@@ -17,7 +18,9 @@ vi.mock("@/server/telegramLink", () => ({
 
 import { linkAccount } from "@/bot/services/telegramLinking";
 
-function createSelectFactory(selectQueue: unknown[]) {
+type SqlCondition = Parameters<PgDialect["sqlToQuery"]>[0];
+
+function createSelectFactory(selectQueue: unknown[], whereConditions: SqlCondition[]) {
   let selectIndex = 0;
 
   return vi.fn(() => {
@@ -26,7 +29,9 @@ function createSelectFactory(selectQueue: unknown[]) {
     const isCodeLookup = selectIndex === 1;
 
     builder.from = vi.fn(() => builder);
-    builder.where = vi.fn(() => {
+    builder.innerJoin = vi.fn(() => builder);
+    builder.where = vi.fn((condition: SqlCondition) => {
+      whereConditions.push(condition);
       if (isCodeLookup) {
         return builder;
       }
@@ -47,9 +52,10 @@ function createSelectFactory(selectQueue: unknown[]) {
 function createTx(selectQueue: unknown[]) {
   const insertValuesMock = vi.fn().mockResolvedValue(undefined);
   const updateWhereMock = vi.fn().mockResolvedValue(undefined);
+  const whereConditions: SqlCondition[] = [];
 
   const tx = {
-    select: createSelectFactory(selectQueue),
+    select: createSelectFactory(selectQueue, whereConditions),
     insert: vi.fn(() => ({
       values: insertValuesMock,
     })),
@@ -64,6 +70,7 @@ function createTx(selectQueue: unknown[]) {
     tx,
     insertValuesMock,
     updateWhereMock,
+    whereConditions,
   };
 }
 
@@ -74,7 +81,7 @@ describe("bot/services/telegramLinking", () => {
   });
 
   it("должен отклонять недействительный код", async () => {
-    const { tx } = createTx([[]]);
+    const { tx, whereConditions } = createTx([[]]);
     linkingMocks.dbTransactionMock.mockImplementation(async (callback: (tx: any) => unknown) => {
       return await callback(tx);
     });
@@ -83,6 +90,9 @@ describe("bot/services/telegramLinking", () => {
       ok: false,
       error: "код-недействителен",
     });
+    const query = new PgDialect().sqlToQuery(whereConditions[0]);
+    expect(query.sql).toContain('"users"."is_active" =');
+    expect(query.params).toContain(true);
   });
 
   it("должен отклонять уже связанный чат", async () => {
