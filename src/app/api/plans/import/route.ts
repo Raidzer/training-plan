@@ -4,10 +4,10 @@ import { auth } from "@/auth";
 import { createPlanImport, type PlanImportEntry } from "@/server/planImports";
 import {
   assertImportRowLimit,
-  assertSpreadsheetArchiveLimits,
   readSpreadsheetFile,
   SpreadsheetLimitError,
 } from "@/server/spreadsheetLimits";
+import { assertSpreadsheetImportLimits } from "@/server/spreadsheetModelLimits";
 import { runSpreadsheetOperation, SpreadsheetOperationError } from "@/server/spreadsheetOperations";
 import { isTrainingDataBusyError } from "@/server/trainingDataLock";
 
@@ -538,7 +538,7 @@ async function importPlan(req: Request, userId: number) {
   }
 
   const buffer = Buffer.from(await file.arrayBuffer());
-  assertSpreadsheetArchiveLimits(buffer);
+  await assertSpreadsheetImportLimits(buffer);
 
   let parsed: ParseResult;
   try {

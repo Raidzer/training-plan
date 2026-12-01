@@ -1,5 +1,6 @@
 import ExcelJS from "exceljs";
-import { assertImportRowLimit, assertSpreadsheetArchiveLimits } from "@/server/spreadsheetLimits";
+import { assertImportRowLimit } from "@/server/spreadsheetLimits";
+import { assertSpreadsheetImportLimits } from "@/server/spreadsheetModelLimits";
 
 export type DiaryImportIssue = {
   row: number;
@@ -364,7 +365,7 @@ export async function parseDiaryWorkbook(
 ): Promise<ParsedDiaryImport> {
   const bytes = buffer instanceof Uint8Array ? buffer : new Uint8Array(buffer);
   const workbookBuffer = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  assertSpreadsheetArchiveLimits(workbookBuffer);
+  await assertSpreadsheetImportLimits(workbookBuffer);
   const workbook = new ExcelJS.Workbook();
   await workbook.xlsx.load(
     workbookBuffer as unknown as Parameters<ExcelJS.Workbook["xlsx"]["load"]>[0],

@@ -1,3 +1,4 @@
+import { PgDialect } from "drizzle-orm/pg-core";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
@@ -33,7 +34,7 @@ function createSelectBuilder(rows: unknown[]) {
 
 function createWriteBuilder() {
   const where = vi.fn().mockResolvedValue(undefined);
-  const set = vi.fn(() => ({ where }));
+  const set = vi.fn((_values: { passwordResetRequestedAt: Date }) => ({ where }));
   return { set, where };
 }
 
@@ -54,9 +55,12 @@ describe("server/tokens", () => {
     );
   });
 
-  it("должен сериализовать выдачу reset-токена, удалять старые и записывать cooldown", async () => {
-    const userQuery = createSelectBuilder([{ id: 1, passwordResetRequestedAt: null }]);
-    const deleteWhereMock = vi.fn().mockResolvedValue(undefined);
+  it("выдаёт новый reset-токен после cooldown и удаляет только истёкшие", async () => {
+    const userQuery = createSelectBuilder([
+      { id: 1, passwordResetRequestedAt: new Date(Date.now() - 20 * 60 * 1000) },
+    ]);
+    const deleteWhereMock =
+      vi.fn<(...args: Parameters<PgDialect["sqlToQuery"]>) => Promise<void>>();
     const updateBuilder = createWriteBuilder();
     const insertValuesMock = vi.fn().mockResolvedValue(undefined);
     const tx = {
@@ -75,8 +79,20 @@ describe("server/tokens", () => {
     expect(updateBuilder.set).toHaveBeenCalledWith({
       passwordResetRequestedAt: expect.any(Date),
     });
+    const [{ passwordResetRequestedAt }] = updateBuilder.set.mock.calls[0];
+    expect(new PgDialect().sqlToQuery(deleteWhereMock.mock.calls[0][0])).toMatchObject({
+      sql:
+        '("verification_tokens"."identifier" = $1 and "verification_tokens"."type" = $2 and ' +
+        '"verification_tokens"."expires" <= $3)',
+      params: ["user@example.com", "reset-password", passwordResetRequestedAt.toISOString()],
+    });
     expect(insertValuesMock).toHaveBeenCalledWith(
-      expect.objectContaining({ identifier: "user@example.com", token, type: "reset-password" })
+      expect.objectContaining({
+        identifier: "user@example.com",
+        token,
+        type: "reset-password",
+        expires: new Date(passwordResetRequestedAt.getTime() + 60 * 60 * 1000),
+      })
     );
   });
 

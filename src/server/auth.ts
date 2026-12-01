@@ -2,6 +2,7 @@ import { and, eq, gt } from "drizzle-orm";
 import { db } from "@/server/db/client";
 import { users, verificationTokens } from "@/server/db/schema";
 import { passwordHashUpdate } from "@/server/services/users";
+import { deleteVerificationTokensByIdentifierAndType } from "@/server/tokens";
 
 export async function getUserByEmail(email: string) {
   const [existingUser] = await db.select().from(users).where(eq(users.email, email));
@@ -20,7 +21,9 @@ export async function resetUserPassword(
       .from(users)
       .where(and(eq(users.id, userId), eq(users.email, email)))
       .for("update");
-    if (!user) return false;
+    if (!user) {
+      return false;
+    }
 
     const [token] = await tx
       .delete(verificationTokens)
@@ -33,9 +36,12 @@ export async function resetUserPassword(
         )
       )
       .returning({ id: verificationTokens.id });
-    if (!token) return false;
+    if (!token) {
+      return false;
+    }
 
     await tx.update(users).set(passwordHashUpdate(passwordHash)).where(eq(users.id, userId));
+    await deleteVerificationTokensByIdentifierAndType(email, "reset-password", tx);
     return true;
   });
 }

@@ -1,7 +1,7 @@
 import { v4 as uuidv4 } from "uuid";
 import { db } from "@/server/db/client";
 import { users, verificationTokens } from "@/server/db/schema";
-import { and, eq } from "drizzle-orm";
+import { and, eq, lte } from "drizzle-orm";
 
 export const PASSWORD_RESET_COOLDOWN_MS = 15 * 60 * 1000;
 
@@ -43,7 +43,11 @@ export const generatePasswordResetToken = async (email: string) => {
     await tx
       .delete(verificationTokens)
       .where(
-        and(eq(verificationTokens.identifier, email), eq(verificationTokens.type, "reset-password"))
+        and(
+          eq(verificationTokens.identifier, email),
+          eq(verificationTokens.type, "reset-password"),
+          lte(verificationTokens.expires, now)
+        )
       );
     await tx.update(users).set({ passwordResetRequestedAt: now }).where(eq(users.id, user.id));
     await tx.insert(verificationTokens).values({
@@ -68,9 +72,10 @@ export const getVerificationTokenByToken = async (token: string) => {
 
 export const deleteVerificationTokensByIdentifierAndType = async (
   identifier: string,
-  type: string
+  type: string,
+  executor: Pick<typeof db, "delete"> = db
 ) => {
-  await db
+  await executor
     .delete(verificationTokens)
     .where(and(eq(verificationTokens.identifier, identifier), eq(verificationTokens.type, type)));
 };
